@@ -259,6 +259,96 @@ describe('SettingsDefaultsManager', () => {
     // A fresh settings.json is seeded with every default, so installs created
     // while 'security_alert' was the default have it frozen on disk. Without
     // this migration a newly-added trigger type never reaches them.
+    // 🧊 claude-mem-for-all: Chroma vector sync is opt-in. Fresh installs start
+    // off; pre-existing installs (seeded with 'true') are migrated exactly once,
+    // and a user who re-enables afterwards is never flipped back.
+    describe('Chroma opt-in (off by default) migration', () => {
+      // 🌱 A brand-new install must never spawn chroma-mcp.
+      it('should default Chroma to disabled on a fresh install', () => {
+        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
+
+        expect(result.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+        expect(parsed.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        expect(parsed.CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED).toBe('true');
+      });
+
+      // 🔁 The upstream-seeded 'true' on an old install is flipped once and persisted.
+      it('should migrate a seeded legacy true to false and stamp the marker', () => {
+        writeFileSync(settingsPath, JSON.stringify({
+          CLAUDE_MEM_CHROMA_ENABLED: 'true',
+          CLAUDE_MEM_MODEL: 'keep-me',
+        }));
+
+        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
+
+        expect(result.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+        expect(parsed.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        expect(parsed.CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED).toBe('true');
+        // Unrelated persisted keys survive the rewrite.
+        expect(parsed.CLAUDE_MEM_MODEL).toBe('keep-me');
+      });
+
+      // 🙋 Opt-in after the migration is honored forever — no tug-of-war.
+      it('should respect an explicit re-enable after migration', () => {
+        writeFileSync(settingsPath, JSON.stringify({
+          CLAUDE_MEM_CHROMA_ENABLED: 'true',
+          CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED: 'true',
+        }));
+
+        const first = SettingsDefaultsManager.loadFromFile(settingsPath);
+        const second = SettingsDefaultsManager.loadFromFile(settingsPath);
+
+        expect(first.CLAUDE_MEM_CHROMA_ENABLED).toBe('true');
+        expect(second.CLAUDE_MEM_CHROMA_ENABLED).toBe('true');
+        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+        expect(parsed.CLAUDE_MEM_CHROMA_ENABLED).toBe('true');
+      });
+
+      // 🧺 An old install that already opted out just gains the marker.
+      it('should keep an existing false and stamp the marker', () => {
+        writeFileSync(settingsPath, JSON.stringify({
+          CLAUDE_MEM_CHROMA_ENABLED: 'false',
+        }));
+
+        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
+
+        expect(result.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+        expect(parsed.CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED).toBe('true');
+      });
+
+      // 🪆 Nested legacy files with peer root keys keep their wrapper.
+      it('should migrate inside a nested env wrapper without destroying peer keys', () => {
+        writeFileSync(settingsPath, JSON.stringify({
+          env: { CLAUDE_MEM_CHROMA_ENABLED: 'true' },
+          theme: 'dark',
+        }));
+
+        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
+
+        expect(result.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+        expect(parsed.theme).toBe('dark');
+        expect(parsed.env.CLAUDE_MEM_CHROMA_ENABLED).toBe('false');
+        expect(parsed.env.CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED).toBe('true');
+      });
+
+      // 🌍 The env var still wins for one-off opt-in (e.g. CI, docker).
+      it('should let the CLAUDE_MEM_CHROMA_ENABLED env var override the file', () => {
+        const prev = process.env.CLAUDE_MEM_CHROMA_ENABLED;
+        process.env.CLAUDE_MEM_CHROMA_ENABLED = 'true';
+        try {
+          const result = SettingsDefaultsManager.loadFromFile(settingsPath);
+          expect(result.CLAUDE_MEM_CHROMA_ENABLED).toBe('true');
+        } finally {
+          if (prev === undefined) delete process.env.CLAUDE_MEM_CHROMA_ENABLED;
+          else process.env.CLAUDE_MEM_CHROMA_ENABLED = prev;
+        }
+      });
+    });
+
     describe('Telegram trigger types migration', () => {
       it('should migrate the exact legacy default to the current default', () => {
         writeFileSync(settingsPath, JSON.stringify({
