@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — claude-mem-for-all
+
+- 🧊 Chroma vector sync is now **opt-in** (HAB-1960). `CLAUDE_MEM_CHROMA_ENABLED` defaults to `'false'`, so the worker never spawns `chroma-mcp` (a uv-run Python process) unless asked; search uses SQLite. Existing settings files seeded with `'true'` are migrated once and stamped with `CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED`, so setting `'true'` again afterwards is respected. Opt back in with `CLAUDE_MEM_CHROMA_ENABLED=true` in `~/.claude-mem/settings.json` or the environment.
+
 ## [13.24.15] - 2026-09-11
 
 - #3727 / #3706 — daemon no longer inherits user project cwd; worker cwd is DATA_DIR (Windows folder lock fix)

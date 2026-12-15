@@ -75,6 +75,11 @@
 >   node fallback, replacing anonymous interpreter processes.
 > - **Dual-hook Codex SessionStart (BIN-253/254)** — worker bootstrap + memory
 >   injection as separate hooks, version-check gate removed.
+> - **🧊 Chroma vector sync is opt-in (HAB-1960)** — upstream spawns a
+>   persistent `chroma-mcp` (uv-run Python) per worker by default; here search
+>   runs SQLite-only unless you set `CLAUDE_MEM_CHROMA_ENABLED=true` in
+>   `~/.claude-mem/settings.json`. Existing installs are migrated once (the
+>   seeded `true` flips to `false`); re-enabling afterwards sticks.
 >
 > Synced with upstream `main` through the v13.25.2 line; upstream features
 > (Cursor/Grok-bot marketplaces, Observation TV, cmem-pro-headless docs) merged
@@ -274,7 +279,7 @@ The installer handles dependencies, plugin setup, AI provider configuration, wor
 3. **Worker Service** - Local HTTP API with web viewer UI and search endpoints, managed by Bun
 4. **SQLite Database** - Stores sessions, observations, summaries
 5. **mem-search Skill** - Natural language queries with progressive disclosure
-6. **Chroma Vector Database** - Hybrid semantic + keyword search for intelligent context retrieval
+6. **Chroma Vector Database** *(opt-in in this fork)* - Hybrid semantic + keyword search for intelligent context retrieval; enable with `CLAUDE_MEM_CHROMA_ENABLED=true`
 
 See [Architecture Overview](https://docs.claude-mem.ai/architecture/overview) for details.
 

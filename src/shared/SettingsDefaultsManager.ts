@@ -19,6 +19,22 @@ import { parseJsonWithBom, writeJsonFileAtomic } from './atomic-json.js';
 // the feature dead on arrival for every pre-existing install.
 const LEGACY_TELEGRAM_TRIGGER_TYPES = 'security_alert';
 
+// 🧊 claude-mem-for-all: Chroma vector sync is OFF unless the user asks for it.
+// Upstream defaults it on, which spawns a persistent `chroma-mcp` (a uv-run
+// Python interpreter) per worker. On a shared box one such orphan survived for
+// days holding ~400 MB of swap for a feature nobody used, and an unnamed
+// interpreter is exactly what macOS privacy prompts and Activity Monitor can't
+// attribute. SQLite search covers the common path; vector search is opt-in.
+//
+// Every pre-existing settings.json was seeded with CHROMA_ENABLED='true', so
+// flipping the default alone would never reach those installs. We migrate them
+// ONCE: the marker key below is seeded into fresh files and stamped onto old
+// ones, so a user who later sets CHROMA_ENABLED back to 'true' keeps it. Like
+// the Telegram migration above, a deliberate pre-migration 'true' reads the
+// same as the seeded one; that user must re-enable once (recoverable side of
+// the trade — the alternative leaves the orphan running on every old install).
+const CHROMA_OPT_IN_MARKER = 'CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED';
+
 export interface SettingsDefaults {
   CLAUDE_MEM_MODEL: string;
   CLAUDE_MEM_CONTEXT_OBSERVATIONS: string;
@@ -75,6 +91,7 @@ export interface SettingsDefaults {
   CLAUDE_MEM_TIER_FAST_MODEL: string;        // #2289 — resolved by $TIER:fast in CLAUDE_MEM_MODEL
   CLAUDE_MEM_TIER_SMART_MODEL: string;       // #2289 — resolved by $TIER:smart in CLAUDE_MEM_MODEL
   CLAUDE_MEM_CHROMA_ENABLED: string;   
+  CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED: string;  // claude-mem-for-all: one-shot off-by-default migration marker
   CLAUDE_MEM_CHROMA_MODE: string;      
   CLAUDE_MEM_CHROMA_HOST: string;
   CLAUDE_MEM_CHROMA_PORT: string;
@@ -229,7 +246,8 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_TIER_SUMMARY_MODEL: '',                // Empty = use default model for summaries
     CLAUDE_MEM_TIER_FAST_MODEL: 'haiku',              // #2289 — $TIER:fast resolves here (portable alias)
     CLAUDE_MEM_TIER_SMART_MODEL: 'sonnet',            // #2289 — $TIER:smart resolves here (portable alias)
-    CLAUDE_MEM_CHROMA_ENABLED: 'true',         // Set to 'false' to disable Chroma and use SQLite-only search
+    CLAUDE_MEM_CHROMA_ENABLED: 'false',        // claude-mem-for-all: opt-in. Set to 'true' to run chroma-mcp vector search; 'false' = SQLite-only
+    CLAUDE_MEM_CHROMA_OPT_IN_MIGRATED: 'true', // Seeded so fresh installs never re-run the off-by-default migration
     CLAUDE_MEM_CHROMA_MODE: 'local',           // 'local' uses persistent chroma-mcp via uvx, 'remote' connects to existing server
     CLAUDE_MEM_CHROMA_HOST: '127.0.0.1',
     CLAUDE_MEM_CHROMA_PORT: '8000',
@@ -413,6 +431,31 @@ export class SettingsDefaultsManager {
           console.warn('[SETTINGS] Migrated Telegram trigger types off the legacy default:', settingsPath);
         } catch (error: unknown) {
           console.warn('[SETTINGS] Failed to migrate Telegram trigger types:', settingsPath, error instanceof Error ? error.message : String(error));
+          // Continue with the in-memory migration even if the write fails
+        }
+      }
+
+      // Only seeded files carry the key; a partial hand-written file without it
+      // already resolves to the new default and is left byte-for-byte alone.
+      if (flatSettings.CLAUDE_MEM_CHROMA_ENABLED !== undefined && flatSettings[CHROMA_OPT_IN_MARKER] !== 'true') {
+        const wasEnabled = flatSettings.CLAUDE_MEM_CHROMA_ENABLED === 'true';
+        flatSettings = {
+          ...flatSettings,
+          CLAUDE_MEM_CHROMA_ENABLED: wasEnabled ? 'false' : flatSettings.CLAUDE_MEM_CHROMA_ENABLED,
+          [CHROMA_OPT_IN_MARKER]: 'true',
+        };
+
+        try {
+          writeJsonFileAtomic(
+            settingsPath,
+            hasPeerRootKeys ? { ...settings, env: flatSettings } : flatSettings,
+          );
+          // stderr, never stdout — same JSON-on-stdout contract as above.
+          if (wasEnabled) {
+            console.warn('[SETTINGS] 🧊 Chroma vector sync is now opt-in; set CLAUDE_MEM_CHROMA_ENABLED=true to re-enable:', settingsPath);
+          }
+        } catch (error: unknown) {
+          console.warn('[SETTINGS] Failed to persist Chroma opt-in migration:', settingsPath, error instanceof Error ? error.message : String(error));
           // Continue with the in-memory migration even if the write fails
         }
       }
